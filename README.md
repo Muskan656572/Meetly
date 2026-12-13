@@ -116,6 +116,7 @@ Backend:
 
 - `DATABASE_URL`: SQLAlchemy database URL
 - `FRONTEND_URL`: Allowed frontend origin
+- `CORS_ORIGINS`: Optional comma-separated list of additional allowed browser origins
 - `JWT_SECRET_KEY`: Secret used to sign access tokens; set a unique long random value
 
 Generate a secret locally with:
@@ -270,7 +271,8 @@ Follow the [GitHub upload](#github-upload) steps below. Do not commit `.env`, `.
 
 1. In the Render Dashboard, choose **New + → Web Service** and connect the GitHub repository.
 2. Set **Root Directory** to `backend` and choose the Python runtime.
-3. Use these commands:
+3. Before deploying, add `PYTHON_VERSION` with the value `3.12.15` in the service's **Environment** settings. This project pins Pydantic 2.10.4; Render's Python 3.14 default makes pip try to compile its older `pydantic-core` dependency from source, which fails in the build environment.
+4. Use these commands:
 
    **Build Command**
    ```sh
@@ -282,19 +284,21 @@ Follow the [GitHub upload](#github-upload) steps below. Do not commit `.env`, `.
    uvicorn app.main:app --host 0.0.0.0 --port $PORT
    ```
 
-4. Set the health check path to `/health`.
-5. Add these environment variables in the service's **Environment** settings:
+5. Set the health check path to `/health`.
+6. Add these environment variables in the service's **Environment** settings:
 
    | Key | Value |
    | --- | --- |
+   | `PYTHON_VERSION` | `3.12.15` |
    | `JWT_SECRET_KEY` | A new, long random secret; do not reuse the example value |
-   | `FRONTEND_URL` | The frontend URL from step 3, for example `https://zoom-clone-ui.onrender.com` |
+   | `FRONTEND_URL` | The frontend service's exact URL, for example `https://zoom-clone-ui.onrender.com` |
+   | `CORS_ORIGINS` | Optional comma-separated list of frontend origins; whitespace and trailing slashes are removed |
    | `DATABASE_URL` | `sqlite:////var/data/zoom_clone.db` |
 
    You can generate the secret locally with the command in [Environment variables](#environment-variables). Set `FRONTEND_URL` after creating the frontend service; then save the setting and redeploy the backend.
 
-6. To keep SQLite data across deploys and restarts, attach a **persistent disk** to the backend service with mount path `/var/data`. The `DATABASE_URL` above stores the database on that disk. Persistent disks require a paid Render web service. Without a disk, the local SQLite database is temporary and can be lost when the service restarts, redeploys, or spins down.
-7. Deploy the service and copy its public URL, such as `https://zoom-clone-api.onrender.com`. Verify that `https://YOUR-BACKEND-URL/health` returns `{"status":"ok"}`.
+7. To keep SQLite data across deploys and restarts, attach a **persistent disk** to the backend service with mount path `/var/data`. The `DATABASE_URL` above stores the database on that disk. Persistent disks require a paid Render web service. Without a disk, the local SQLite database is temporary and can be lost when the service restarts, redeploys, or spins down.
+8. Deploy the service and copy its public URL, such as `https://zoom-clone-api.onrender.com`. Verify that `https://YOUR-BACKEND-URL/health` returns `{"status":"ok"}`.
 
 Keep the backend at one instance when using SQLite and the current in-memory WebSocket room manager. A disk is attached to one service instance, and meeting signaling state is not shared across instances.
 
@@ -347,5 +351,5 @@ Render supports inbound WebSocket connections for Web Services. A deploy or rest
 - WebRTC uses a peer-to-peer mesh. The **Admit all** control only approves waiting guests; it does not make the meeting media architecture suitable for very large calls. Large meetings need an SFU and appropriate TURN infrastructure.
 - Free Web Services can spin down when idle, which delays the next request and interrupts active meetings. Use an always-on service for reliable calls.
 
-For current platform details, see Render's documentation for [Web Services](https://render.com/docs/web-services), [Next.js](https://render.com/docs/deploy-nextjs-app), [persistent disks](https://render.com/docs/disks), and [WebSockets](https://render.com/docs/websocket).
+For current platform details, see Render's documentation for [Web Services](https://render.com/docs/web-services), [Python versions](https://render.com/docs/python-version), [Next.js](https://render.com/docs/deploy-nextjs-app), [persistent disks](https://render.com/docs/disks), and [WebSockets](https://render.com/docs/websocket).
 

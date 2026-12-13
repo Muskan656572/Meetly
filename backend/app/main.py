@@ -50,9 +50,16 @@ initialize_database()
 
 app = FastAPI(title="Zoom Clone API", version="1.0.0")
 
+frontend_origin = os.getenv("FRONTEND_URL", "http://localhost:3000").strip().rstrip("/")
+extra_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
 allowed_origins = [
-    os.getenv("FRONTEND_URL", "http://localhost:3000"),
-    "http://127.0.0.1:3000",
+    origin
+    for origin in [frontend_origin, "http://127.0.0.1:3000", *extra_origins]
+    if origin
 ]
 app.add_middleware(
     CORSMiddleware,
