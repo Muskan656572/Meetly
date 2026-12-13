@@ -49,6 +49,12 @@ function isMeetingPoll(value: unknown): value is MeetingPoll {
     && typeof poll.is_active === "boolean";
 }
 
+function isIceCandidateInit(value: unknown): value is RTCIceCandidateInit {
+  return Boolean(value)
+    && typeof value === "object"
+    && typeof (value as Record<string, unknown>).candidate === "string";
+}
+
 function MeetingRoomInner() {
   const params = useParams();
   const router = useRouter();
@@ -109,6 +115,7 @@ function MeetingRoomInner() {
   const socketRef = useRef<WebSocket | null>(null);
   const peerIdRef = useRef(`peer-${crypto.randomUUID()}`);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const peerParticipantsRef = useRef<Map<string, number>>(new Map());
   const participantRef = useRef<Participant | null>(null);
   const admittedRef = useRef(false);
@@ -209,6 +216,7 @@ function MeetingRoomInner() {
     socketRef.current = null;
     peersRef.current.forEach((peer) => peer.close());
     peersRef.current.clear();
+    pendingIceCandidatesRef.current.clear();
     peerParticipantsRef.current.clear();
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
@@ -273,6 +281,7 @@ function MeetingRoomInner() {
     peer.onconnectionstatechange = () => {
       if (["disconnected", "failed", "closed"].includes(peer.connectionState)) {
         peersRef.current.delete(peerId);
+        pendingIceCandidatesRef.current.delete(peerId);
         peerParticipantsRef.current.delete(peerId);
         setRemoteStreams((current) => current.filter((item) => item.peerId !== peerId));
         setRemoteMediaStates((current) => {
@@ -291,6 +300,16 @@ function MeetingRoomInner() {
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
     sendSignal({ type: "offer", to: peerId, description: offer });
+  }
+
+  async function applyPendingIceCandidates(peerId: string, peer: RTCPeerConnection) {
+    if (!peer.remoteDescription) return;
+    const candidates = pendingIceCandidatesRef.current.get(peerId);
+    if (!candidates) return;
+    pendingIceCandidatesRef.current.delete(peerId);
+    for (const candidate of candidates) {
+      await peer.addIceCandidate(candidate);
+    }
   }
 
   useEffect(() => {
@@ -446,6 +465,7 @@ function MeetingRoomInner() {
 
   useEffect(() => {
     if (!name) return;
+    const pendingIceCandidates = pendingIceCandidatesRef.current;
     let cancelled = false;
     let pollTimer: number | undefined;
     let pendingTimer: number | undefined;
@@ -513,17 +533,27 @@ function MeetingRoomInner() {
         if (message.type === "offer") {
           const peer = createPeer(message.from);
           await peer.setRemoteDescription(new RTCSessionDescription(message.description));
+          await applyPendingIceCandidates(message.from, peer);
           const answer = await peer.createAnswer();
           await peer.setLocalDescription(answer);
           sendSignal({ type: "answer", to: message.from, description: answer });
         }
         if (message.type === "answer") {
           const peer = peersRef.current.get(message.from);
-          if (peer) await peer.setRemoteDescription(new RTCSessionDescription(message.description));
+          if (peer) {
+            await peer.setRemoteDescription(new RTCSessionDescription(message.description));
+            await applyPendingIceCandidates(message.from, peer);
+          }
         }
         if (message.type === "ice") {
+          if (!isIceCandidateInit(message.candidate)) return;
           const peer = peersRef.current.get(message.from);
-          if (peer && message.candidate) await peer.addIceCandidate(new RTCIceCandidate(message.candidate));
+          if (!peer || !peer.remoteDescription) {
+            const candidates = pendingIceCandidatesRef.current.get(message.from) || [];
+            pendingIceCandidatesRef.current.set(message.from, [...candidates, message.candidate]);
+          } else {
+            await peer.addIceCandidate(message.candidate);
+          }
         }
         if (message.type === "media-state") {
           setRemoteMediaStates((current) => ({
@@ -603,6 +633,7 @@ function MeetingRoomInner() {
           }
           peersRef.current.get(message.from)?.close();
           peersRef.current.delete(message.from);
+          pendingIceCandidatesRef.current.delete(message.from);
           peerParticipantsRef.current.delete(message.from);
           setRemoteStreams((current) => current.filter((item) => item.peerId !== message.from));
           setRemoteMediaStates((current) => {
@@ -628,6 +659,7 @@ function MeetingRoomInner() {
           for (const peerId of targetPeerIds) {
             peersRef.current.get(peerId)?.close();
             peersRef.current.delete(peerId);
+            pendingIceCandidatesRef.current.delete(peerId);
             peerParticipantsRef.current.delete(peerId);
           }
           setRemoteStreams((current) => current.filter((item) => !targetPeerIds.includes(item.peerId)));
@@ -786,6 +818,7 @@ function MeetingRoomInner() {
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       peersRef.current.forEach((peer) => peer.close());
       peersRef.current.clear();
+      pendingIceCandidates.clear();
       peerParticipantsRef.current.clear();
       localStreamRef.current?.getTracks().forEach((track) => track.stop());
     };
