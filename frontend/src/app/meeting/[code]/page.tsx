@@ -279,17 +279,34 @@ function MeetingRoomInner() {
       addRemote(peerId, stream);
     };
     peer.onconnectionstatechange = () => {
-      if (["disconnected", "failed", "closed"].includes(peer.connectionState)) {
-        peersRef.current.delete(peerId);
-        pendingIceCandidatesRef.current.delete(peerId);
-        peerParticipantsRef.current.delete(peerId);
-        setRemoteStreams((current) => current.filter((item) => item.peerId !== peerId));
-        setRemoteMediaStates((current) => {
-          const next = { ...current };
-          delete next[peerId];
-          return next;
-        });
+      if (peer.connectionState === "connected") {
+        setError((current) => current === "Reconnecting participant video..." ? "" : current);
+        return;
       }
+      if (peer.connectionState === "disconnected") return;
+      if (peer.connectionState === "failed") {
+        setError("Reconnecting participant video...");
+        if (peerIdRef.current.localeCompare(peerId) < 0) {
+          void restartPeer(peerId, peer).catch((restartError) => {
+            setError(
+              restartError instanceof Error
+                ? `Could not reconnect participant video: ${restartError.message}`
+                : "Could not reconnect participant video.",
+            );
+          });
+        }
+        return;
+      }
+      if (peer.connectionState !== "closed") return;
+      peersRef.current.delete(peerId);
+      pendingIceCandidatesRef.current.delete(peerId);
+      peerParticipantsRef.current.delete(peerId);
+      setRemoteStreams((current) => current.filter((item) => item.peerId !== peerId));
+      setRemoteMediaStates((current) => {
+        const next = { ...current };
+        delete next[peerId];
+        return next;
+      });
     };
     peersRef.current.set(peerId, peer);
     return peer;
@@ -298,6 +315,13 @@ function MeetingRoomInner() {
   async function offerPeer(peerId: string) {
     const peer = createPeer(peerId);
     const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+    sendSignal({ type: "offer", to: peerId, description: offer });
+  }
+
+  async function restartPeer(peerId: string, peer: RTCPeerConnection) {
+    if (peer.signalingState !== "stable") return;
+    const offer = await peer.createOffer({ iceRestart: true });
     await peer.setLocalDescription(offer);
     sendSignal({ type: "offer", to: peerId, description: offer });
   }
